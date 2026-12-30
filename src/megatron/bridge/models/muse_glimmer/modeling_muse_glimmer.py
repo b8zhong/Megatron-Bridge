@@ -44,6 +44,7 @@ from transformer_engine.pytorch import LayerNorm as TELayerNorm
 from megatron.bridge.models.gemma.modules import extend_instance
 from megatron.bridge.models.muse_glimmer.muse_glimmer_config import (
     MuseGlimmerModelConfig,
+    MuseGlimmerTransformerConfig,
     MuseGlimmerVisionModelConfig,
 )
 from megatron.bridge.utils.common_utils import (
@@ -76,11 +77,26 @@ class MuseSelfAttention(SelfAttention):
         )
 
 
+class _ScaledQueryNorm(nn.RMSNorm):
+    """Apply the query gain after normalization, before MCore rotates the queries."""
+
+    def __init__(self, head_dim: int, *, eps: float, scale: float) -> None:
+        super().__init__(head_dim, eps=eps, elementwise_affine=False)
+        self.scale = scale
+
+    def forward(self, input: Tensor) -> Tensor:
+        return super().forward(input) * self.scale
+
+
 class MuseGlimmerSelfAttention(MuseSelfAttention):
     """Muse self-attention with Glimmer's residual-branch post norm."""
 
-    def __init__(self, config: TransformerConfig, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, config: MuseGlimmerTransformerConfig, *args: Any, **kwargs: Any) -> None:
         super().__init__(config, *args, **kwargs)
+        if config.qk_scale_factor is not None:
+            self.q_layernorm = _ScaledQueryNorm(
+                self.hidden_size_per_attention_head, eps=config.layernorm_epsilon, scale=config.qk_scale_factor
+            )
         self.post_layernorm = TENorm(
             config,
             config.hidden_size,
@@ -160,6 +176,8 @@ class MuseGlimmerOutputLayerMixin(nn.Module):
 
     def forward(self, *args: Any, **kwargs: Any) -> tuple[Tensor, Tensor | None]:
         output, bias = super().forward(*args, **kwargs)
+        if self.config.fp32_logit_postprocessing:
+            output = output.float()
         output = output * self.config.output_multiplier
         softcap = self.config.final_logit_softcapping
         if softcap:
@@ -291,11 +309,15 @@ class MuseGlimmerVisionPatchEmbedder(nn.Module):
             config.hidden_size,
         )
         self.num_grid_per_side = config.pos_emb_height
+        self.use_ij_pos_encoding = config.use_ij_pos_encoding
 
     def forward(self, pixel_values: Tensor, grid_thw: Tensor) -> Tensor:
         embeddings = self.patch_embedding(pixel_values.to(self.patch_embedding.weight.dtype)).reshape(
             pixel_values.shape[0], -1
         )
+        # Absent flags retain Bridge's raster order. Explicit xy grids swap the sampled axes only.
+        if self.use_ij_pos_encoding is False:
+            grid_thw = grid_thw[:, [0, 2, 1]]
         indices, weights = _bilinear_indices_and_weights(grid_thw, self.num_grid_per_side)
         position_embeddings = (self.position_embedding_table(indices) * weights[:, :, None]).sum(dim=0)
         return embeddings + position_embeddings.to(embeddings.dtype)

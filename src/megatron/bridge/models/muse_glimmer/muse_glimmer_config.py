@@ -32,6 +32,9 @@ class MuseGlimmerTransformerConfig(TransformerConfig):
     """Muse-specific decoder fields not represented by MCore's base config."""
 
     post_norm_epsilon: float = 1e-8
+    # Older serialized configs folded the query gain into softmax_scale.
+    qk_scale_factor: float | None = None
+    fp32_logit_postprocessing: bool = False
     output_multiplier: float = 0.19611613513818404
     final_logit_softcapping: float = 20.0
 
@@ -54,6 +57,8 @@ class MuseGlimmerVisionModelConfig:
     hidden_activation: str = "gelu"
     rotary_base: float = 10_000.0
     layer_types: list[str] = field(default_factory=list)
+    use_ij_pos_encoding: bool | None = None
+    video_compression_ratio: int | None = None
 
     @property
     def depth(self) -> int:

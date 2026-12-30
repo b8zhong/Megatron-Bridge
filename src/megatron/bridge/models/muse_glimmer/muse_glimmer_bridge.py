@@ -209,7 +209,9 @@ class MuseGlimmerBridge(MegatronModelBridge):
             attention_dropout=float(text_config.attention_dropout),
             qk_layernorm=True,
             attention_output_gate=True,
-            softmax_scale=float(text_config.qk_scale_factor) / math.sqrt(head_dim),
+            qk_scale_factor=float(text_config.qk_scale_factor),
+            softmax_scale=1.0 / math.sqrt(head_dim),
+            fp32_logit_postprocessing=True,
             attention_softmax_in_fp32=True,
             window_size=(sliding_window - 1, 0),
             window_attn_skip_freq=[layer == "sliding_attention" for layer in layer_types],
@@ -238,6 +240,8 @@ class MuseGlimmerBridge(MegatronModelBridge):
             hidden_activation=str(vision_config.hidden_act),
             rotary_base=float(vision_rope.get("rope_theta", 10_000.0)),
             layer_types=list(vision_config.layer_types),
+            use_ij_pos_encoding=getattr(vision_config, "use_ij_pos_encoding", None),
+            video_compression_ratio=getattr(vision_config, "video_compression_ratio", None),
         )
         return MuseGlimmerModelConfig(
             transformer=transformer,
@@ -303,7 +307,11 @@ class MuseGlimmerBridge(MegatronModelBridge):
             "layer_types": layer_types,
             "layer_rope_theta": layer_rope_theta,
             "rope_parameters": {"rope_theta": model_config.rotary_base, "rope_type": "default"},
-            "qk_scale_factor": transformer.softmax_scale * math.sqrt(transformer.kv_channels),
+            "qk_scale_factor": (
+                transformer.qk_scale_factor
+                if transformer.qk_scale_factor is not None
+                else transformer.softmax_scale * math.sqrt(transformer.kv_channels)
+            ),
             "output_multiplier": transformer.output_multiplier,
             "final_logit_softcapping": transformer.final_logit_softcapping,
             "tie_word_embeddings": model_config.share_embeddings_and_output_weights,
@@ -328,6 +336,10 @@ class MuseGlimmerBridge(MegatronModelBridge):
             "layer_types": list(vision.layer_types),
             "rope_parameters": {"rope_theta": vision.rotary_base, "rope_type": "default"},
         }
+        if vision.use_ij_pos_encoding is not None:
+            vision_config["use_ij_pos_encoding"] = vision.use_ij_pos_encoding
+        if vision.video_compression_ratio is not None:
+            vision_config["video_compression_ratio"] = vision.video_compression_ratio
         return {
             "architectures": ["MuseGlimmerForConditionalGeneration"],
             "model_type": "muse_glimmer",

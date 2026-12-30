@@ -26,6 +26,13 @@ bilinear learned-position lookup with zero padding, 2-D RoPE, 3:1 window/full at
 2x2 pixel shuffle, two-layer GELU adapter, text-width projection, and weightless
 perception RMSNorm. Its parameters are marked for tensor-parallel gradient averaging.
 
+For [Muse Glimmer 1.5](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B),
+use the same builder with `meta-models/Muse-Glimmer-1.5-30B` as the checkpoint.
+The image encoder reads `use_ij_pos_encoding` to preserve the patch order on
+rectangular images. The decoder applies the query gain before rotary embeddings
+and computes the logit multiplier and soft-cap in FP32. Video compression metadata
+round-trips through conversion, but this path covers only text and still images.
+
 ## Builder-backed configuration
 
 ```python
