@@ -324,6 +324,7 @@ def test_glimmer_15_config_conversion() -> None:
     assert model_config.softmax_scale == pytest.approx(1.0 / math.sqrt(128))
     assert model_config.transformer.qk_scale_factor == 3.87
     assert model_config.transformer.fp32_logit_postprocessing
+    assert not model_config.transformer.final_norm_zero_centered_gamma
     assert bridge.megatron_to_hf_config(model_config)["text_config"]["qk_scale_factor"] == 3.87
 
 
@@ -534,7 +535,20 @@ def tiny_hybrid_model(request: pytest.FixtureRequest) -> Iterator[MuseGlimmerMod
 
 @pytest.mark.parametrize("tiny_hybrid_model", ["1.5"], indirect=True)
 def test_query_gain_and_logit_postprocessing(tiny_hybrid_model: MuseGlimmerModel) -> None:
-    attention = tiny_hybrid_model.decoder.layers[0].self_attention
+    decoder = tiny_hybrid_model.decoder
+    assert decoder.final_norm.zero_centered_gamma is False
+    assert decoder.layers[0].input_layernorm.zero_centered_gamma is True
+    bridge = MuseGlimmerBridge()
+    bridge.hf_config = _tiny_hf_config()
+    bridge.hf_config.vision_config.use_ij_pos_encoding = True
+    mapping = bridge.mapping_registry().megatron_to_hf_lookup("decoder.final_norm.weight")
+    gain = torch.linspace(-0.2, 0.2, 64, dtype=torch.bfloat16)
+    loaded = mapping.hf_to_megatron(gain, decoder.final_norm)
+    torch.testing.assert_close(loaded, gain, rtol=0, atol=0)
+    exported = mapping.megatron_to_hf(loaded, decoder.final_norm)
+    torch.testing.assert_close(exported["model.language_model.norm.weight"], gain, rtol=0, atol=0)
+
+    attention = decoder.layers[0].self_attention
     values = torch.arange(24, dtype=torch.bfloat16).view(3, 8)
     normalized = torch.nn.functional.rms_norm(values, (8,), eps=attention.config.layernorm_epsilon)
     torch.testing.assert_close(attention.q_layernorm(values), normalized * 3.87, rtol=0, atol=0)

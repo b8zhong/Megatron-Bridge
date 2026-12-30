@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import copy
 import functools
 from typing import TYPE_CHECKING, Any
 
@@ -136,12 +137,22 @@ class MuseGlimmerMLP(MLP):
         return self.post_layernorm(output), bias
 
 
-def get_muse_glimmer_hybrid_stack_spec(config: TransformerConfig) -> ModuleSpec:
+class _AbsoluteFinalNorm(TENorm):
+    """Use the checkpoint gain directly without changing the per-layer offset norms."""
+
+    def __new__(cls, config: TransformerConfig, hidden_size: int, eps: float) -> nn.Module:
+        norm_config = copy.copy(config)
+        norm_config.layernorm_zero_centered_gamma = False
+        return TENorm(norm_config, hidden_size, eps=eps)
+
+
+def get_muse_glimmer_hybrid_stack_spec(config: MuseGlimmerTransformerConfig) -> ModuleSpec:
     """Build the native Hybrid stack spec used by the Muse decoder."""
     backend = get_backend(config.transformer_impl)
     return ModuleSpec(
         module=HybridStack,
         submodules=HybridStackSubmodules(
+            final_norm=TENorm if config.final_norm_zero_centered_gamma else _AbsoluteFinalNorm,
             attention_layer=ModuleSpec(
                 module=TransformerLayer,
                 submodules=TransformerLayerSubmodules(

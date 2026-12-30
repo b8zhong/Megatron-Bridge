@@ -35,6 +35,7 @@ class MuseGlimmerTransformerConfig(TransformerConfig):
     # Older serialized configs folded the query gain into softmax_scale.
     qk_scale_factor: float | None = None
     fp32_logit_postprocessing: bool = False
+    final_norm_zero_centered_gamma: bool = True
     output_multiplier: float = 0.19611613513818404
     final_logit_softcapping: float = 20.0
 

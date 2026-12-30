@@ -142,6 +142,10 @@ class MuseGlimmerBridge(MegatronModelBridge):
     USE_MODEL_CONFIG_FOR_CONVERSION = True
 
     @staticmethod
+    def _use_ij_pos_encoding(hf_config: PretrainedConfig | None) -> bool | None:
+        return getattr(getattr(hf_config, "vision_config", None), "use_ij_pos_encoding", None)
+
+    @staticmethod
     def _validate_architecture(hf_config: PretrainedConfig) -> tuple[Any, Any]:
         text_config = getattr(hf_config, "text_config", None)
         vision_config = getattr(hf_config, "vision_config", None)
@@ -182,7 +186,7 @@ class MuseGlimmerBridge(MegatronModelBridge):
         text_config, vision_config = self._validate_architecture(hf_config)
         params_dtype = self.dtype_from_hf(hf_config, default=torch.bfloat16)
         head_dim = int(text_config.head_dim)
-        use_ij = getattr(vision_config, "use_ij_pos_encoding", None)
+        use_ij = self._use_ij_pos_encoding(hf_config)
         # Glimmer 1.5 checkpoints opt into ij positions and explicit decoder scaling.
         is_glimmer_15 = use_ij is True
         query_gain = float(text_config.qk_scale_factor)
@@ -205,6 +209,7 @@ class MuseGlimmerBridge(MegatronModelBridge):
             layernorm_epsilon=float(text_config.rms_norm_eps),
             post_norm_epsilon=float(text_config.post_norm_eps),
             layernorm_zero_centered_gamma=True,
+            final_norm_zero_centered_gamma=not is_glimmer_15,
             gated_linear_unit=True,
             activation_func=F.silu,
             add_bias_linear=False,
@@ -361,6 +366,9 @@ class MuseGlimmerBridge(MegatronModelBridge):
     def mapping_registry(self) -> MegatronMappingRegistry:
         """Return complete text, vision, adapter, and projection mappings."""
         text_prefix = "model.language_model"
+        # Subtracting one from the absolute gain in BF16 can discard low bits.
+        is_glimmer_15 = self._use_ij_pos_encoding(getattr(self, "hf_config", None)) is True
+        final_norm_mapping = ReplicatedMapping if is_glimmer_15 else RMSNorm2ZeroCenteredRMSNormMapping
         mappings: list[MegatronParamMapping[Any]] = [
             AutoMapping(
                 megatron_param="embedding.word_embeddings.weight",
@@ -370,7 +378,7 @@ class MuseGlimmerBridge(MegatronModelBridge):
                 megatron_param="output_layer.weight",
                 hf_param="lm_head.weight",
             ),
-            RMSNorm2ZeroCenteredRMSNormMapping(
+            final_norm_mapping(
                 megatron_param="decoder.final_norm.weight",
                 hf_param=f"{text_prefix}.norm.weight",
             ),
