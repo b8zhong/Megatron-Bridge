@@ -182,6 +182,10 @@ class MuseGlimmerBridge(MegatronModelBridge):
         text_config, vision_config = self._validate_architecture(hf_config)
         params_dtype = self.dtype_from_hf(hf_config, default=torch.bfloat16)
         head_dim = int(text_config.head_dim)
+        use_ij = getattr(vision_config, "use_ij_pos_encoding", None)
+        # Glimmer 1.5 checkpoints opt into ij positions and explicit decoder scaling.
+        is_glimmer_15 = use_ij is True
+        query_gain = float(text_config.qk_scale_factor)
         rope_parameters = getattr(text_config, "rope_parameters", {})
         rotary_base = float(rope_parameters.get("rope_theta", 500_000.0))
         layer_types = list(text_config.layer_types)
@@ -209,9 +213,9 @@ class MuseGlimmerBridge(MegatronModelBridge):
             attention_dropout=float(text_config.attention_dropout),
             qk_layernorm=True,
             attention_output_gate=True,
-            qk_scale_factor=float(text_config.qk_scale_factor),
-            softmax_scale=1.0 / math.sqrt(head_dim),
-            fp32_logit_postprocessing=True,
+            qk_scale_factor=query_gain if is_glimmer_15 else None,
+            softmax_scale=(1.0 if is_glimmer_15 else query_gain) / math.sqrt(head_dim),
+            fp32_logit_postprocessing=is_glimmer_15,
             attention_softmax_in_fp32=True,
             window_size=(sliding_window - 1, 0),
             window_attn_skip_freq=[layer == "sliding_attention" for layer in layer_types],
@@ -240,7 +244,7 @@ class MuseGlimmerBridge(MegatronModelBridge):
             hidden_activation=str(vision_config.hidden_act),
             rotary_base=float(vision_rope.get("rope_theta", 10_000.0)),
             layer_types=list(vision_config.layer_types),
-            use_ij_pos_encoding=getattr(vision_config, "use_ij_pos_encoding", None),
+            use_ij_pos_encoding=use_ij,
             video_compression_ratio=getattr(vision_config, "video_compression_ratio", None),
         )
         return MuseGlimmerModelConfig(
