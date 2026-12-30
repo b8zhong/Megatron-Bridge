@@ -27,12 +27,15 @@ bilinear learned-position lookup with zero padding, 2-D RoPE, 3:1 window/full at
 perception RMSNorm. Its parameters are marked for tensor-parallel gradient averaging.
 
 For [Muse Glimmer 1.5](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B),
-use the same builder with `meta-models/Muse-Glimmer-1.5-30B` as the checkpoint.
+update both arguments in the example below. Set the checkpoint to
+`meta-models/Muse-Glimmer-1.5-30B` and `revision` to
+`4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa`.
+
 The image encoder reads `use_ij_pos_encoding` to preserve the patch order on
 rectangular images. The decoder applies the query gain before rotary embeddings,
 keeps the absolute final RMSNorm gain, and computes the logit multiplier and
-soft-cap in FP32. Video compression metadata
-round-trips through conversion, but this path covers only text and still images.
+soft-cap in FP32. Conversion preserves video compression metadata, but this
+path covers only text and still images.
 
 ## Builder-backed configuration
 
